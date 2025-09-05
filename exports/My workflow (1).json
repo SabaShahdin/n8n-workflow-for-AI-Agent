@@ -1,0 +1,169 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    // keep the source fields so downstream nodes still have them\n    customer_name: $json.customer_name,\n    customer_email: $json.customer_email,\n    product: $json.product,\n    review_text: $json.review_text,\n\n    // HTTP request body for Ollama\n    body: {\n      model: \"llama3.1:8b\",\n      prompt: $json.prompt,\n      stream: false,\n      format: \"json\"\n    }\n  }\n}];\n"
+      },
+      "id": "030f1189-1f16-4c0c-b161-7f7ddc232fa2",
+      "name": "Build Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://ollama:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "412961d3-a0ce-4fd4-833b-886d41a0c2fc",
+      "name": "HTTP → Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        384,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO reviews (customer_name, customer_email, product, review_text, sentiment, keywords, confidence)\nVALUES\n  ('{{$json.customer_name}}',\n   '{{$json.customer_email}}',\n   '{{$json.product}}',\n   '{{$json.review_text}}',\n   '{{$json.sentiment}}',\n   '{{$json.keywords}}',\n   {{$json.confidence}})\nRETURNING id;\n",
+        "options": {}
+      },
+      "id": "c76bcb0d-9e88-4e35-886c-c94f71aaeca2",
+      "name": "Postgres → Insert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        864,
+        144
+      ],
+      "retryOnFail": true,
+      "credentials": {
+        "postgres": {
+          "id": "mLSTRmzW97lT9uLY",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reviews/inbound",
+        "options": {}
+      },
+      "id": "cdb4e2f5-976d-48fb-88db-b5889980a533",
+      "name": "Webhook1",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -368,
+        144
+      ],
+      "webhookId": "759b50fe-dd75-4b75-8121-41304b84d74e"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Accept payload under `body` (webhook) or top-level\nconst src = $json.body ?? $json;\n\nconst {\n  customer_name,\n  customer_email,\n  product,\n  review_text,\n  message,\n} = src;\n\nconst text = review_text ?? message ?? \"\";\nconst prompt = `You are a strict JSON-only analyzer for e-commerce customer reviews.\nTask: 1) classify sentiment as one of [positive, negative, neutral],\n2) extract 3-6 short keywords (comma-separated),\n3) produce confidence score 0..1.\nReturn ONLY valid JSON with keys: sentiment, keywords, confidence.\nReview: \"${text}\"`;\n\nreturn [{\n  json: { customer_name, customer_email, product, review_text: text, prompt }\n}];\n"
+      },
+      "id": "e18b6af7-4ab4-4fab-80a1-9d78c9d2e099",
+      "name": "Build Prompt1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ollama returns { response: \"<json string>\", ... }\nconst resp = $json.response;\nlet parsed;\ntry {\n  parsed = JSON.parse(resp);\n} catch (e) {\n  throw new Error('Model did not return valid JSON. Raw: ' + resp);\n}\n\nreturn [{\n  json: {\n    customer_name: $json.customer_name,\n    customer_email: $json.customer_email,\n    product: $json.product,\n    review_text: $json.review_text,\n    sentiment: parsed.sentiment || 'neutral',\n    keywords: parsed.keywords || '',\n    confidence: parsed.confidence ?? 0.5\n  }\n}];\n"
+      },
+      "id": "d9ec974c-a702-40b9-9b3a-0ffea82b43f1",
+      "name": "Parse JSON1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        144
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Build Request Body": {
+      "main": [
+        [
+          {
+            "node": "HTTP → Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP → Ollama": {
+      "main": [
+        [
+          {
+            "node": "Parse JSON1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt1": {
+      "main": [
+        [
+          {
+            "node": "Build Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse JSON1": {
+      "main": [
+        [
+          {
+            "node": "Postgres → Insert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "6d8c604b-5611-497a-be4f-bfc7d1f80d4e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0889fbf3408643b9f0ed03699c182274abaeb8b5146312e20fc035d4d42de74f"
+  },
+  "id": "5x1IDowhOxLBm5bA",
+  "tags": []
+}

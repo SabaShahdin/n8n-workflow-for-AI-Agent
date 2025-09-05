@@ -1,0 +1,118 @@
+{
+  "name": "AI FAQ Agent (Webhook → Postgres → Ollama → Log)",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "faq/ask",
+        "options": {
+          "responseData": "={{$json}}"
+        }
+      },
+      "id": "WebhookTrigger",
+      "name": "Webhook (Trigger)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [260, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT answer FROM faq WHERE LOWER(question) = LOWER({{$json.question}});"
+      },
+      "id": "PostgresLookup",
+      "name": "Postgres (Lookup FAQ)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [540, 200],
+      "credentials": {
+        "postgres": {
+          "id": "__POSTGRES_PLACEHOLDER__",
+          "name": "Postgres (docker)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [],
+          "number": [],
+          "string": [
+            {
+              "value1": "={{$json[\"answer\"]}}",
+              "operation": "isEmpty"
+            }
+          ]
+        }
+      },
+      "id": "IfNode",
+      "name": "IF (Answer Found?)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [800, 300]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "http://ollama:11434/api/generate",
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"model\": \"llama3.1:8b\",\n  \"prompt\": \"You are a helpful assistant. Answer the following question clearly:\\nQuestion: {{$json.question}}\",\n  \"stream\": false\n}"
+      },
+      "id": "HTTP_Ollama",
+      "name": "HTTP (Ollama Answer)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1040, 400]
+    },
+    {
+      "parameters": {
+        "functionCode": "return [{\n  json: {\n    question: $json.question,\n    answer: $json.response || \"No answer\"\n  }\n}];"
+      },
+      "id": "FunctionAnswer",
+      "name": "Function (Extract Answer)",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1260, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO qa_logs (question, answer) VALUES ({{$json.question}}, {{$json.answer}}) RETURNING id;"
+      },
+      "id": "PostgresLog",
+      "name": "Postgres (Log Q&A)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [1500, 400],
+      "credentials": {
+        "postgres": {
+          "id": "__POSTGRES_PLACEHOLDER__",
+          "name": "Postgres (docker)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook (Trigger)": {
+      "main": [[{ "node": "Postgres (Lookup FAQ)", "type": "main", "index": 0 }]]
+    },
+    "Postgres (Lookup FAQ)": {
+      "main": [[{ "node": "IF (Answer Found?)", "type": "main", "index": 0 }]]
+    },
+    "IF (Answer Found?)": {
+      "main": [
+        [{ "node": "HTTP (Ollama Answer)", "type": "main", "index": 0 }],
+        [{ "node": "Postgres (Log Q&A)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP (Ollama Answer)": {
+      "main": [[{ "node": "Function (Extract Answer)", "type": "main", "index": 0 }]]
+    },
+    "Function (Extract Answer)": {
+      "main": [[{ "node": "Postgres (Log Q&A)", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "tags": ["ai", "faq", "agent"],
+  "versionId": "v1"
+}
